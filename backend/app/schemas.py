@@ -1,8 +1,10 @@
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+DistributionMode = Literal["leaves", "recursive"]
 
 
 class DepartmentOut(BaseModel):
@@ -35,6 +37,7 @@ class DistributeRequest(BaseModel):
     selected_ids: list[int]
     total_amount: Decimal = Field(gt=0)
     as_of_date: date
+    distribution_mode: DistributionMode = "leaves"
 
 
 class DistributeResponse(BaseModel):
@@ -42,6 +45,7 @@ class DistributeResponse(BaseModel):
     as_of_date: date
     total_amount: Decimal
     selected_ids: list[int]
+    distribution_mode: DistributionMode
     tree: list[TreeNodeOut]
 
 
@@ -67,6 +71,7 @@ class CalculationSummary(BaseModel):
     spp_as_of_date: date
     total_amount: Decimal
     selected_spp_ids: list[int]
+    distribution_mode: DistributionMode = "leaves"
     label: str | None
 
 

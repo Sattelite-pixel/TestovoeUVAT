@@ -62,12 +62,32 @@ def _get_active_leaves(node: TreeNodeOut) -> list[TreeNodeOut]:
 
 
 def _distribute_to_leaves(node: TreeNodeOut, amount: Decimal, amounts: dict[int, Decimal]) -> None:
+    """Mode 'leaves': split branch share equally among all active leaves."""
     leaves = _get_active_leaves(node)
     if not leaves:
         return
     parts = _split_amount(amount, len(leaves))
     for leaf, part in zip(leaves, parts):
         amounts[leaf.id] = amounts.get(leaf.id, Decimal("0")) + part
+
+
+def _distribute_by_levels(node: TreeNodeOut, amount: Decimal, amounts: dict[int, Decimal]) -> None:
+    """Mode 'recursive': split at each level among direct active children until leaves."""
+    if not node.children:
+        if node.status == "active":
+            amounts[node.id] = amounts.get(node.id, Decimal("0")) + amount
+        return
+
+    active_children = [c for c in node.children if c.status == "active"]
+    if not active_children:
+        return
+
+    parts = _split_amount(amount, len(active_children))
+    for child, part in zip(active_children, parts):
+        if not child.children:
+            amounts[child.id] = amounts.get(child.id, Decimal("0")) + part
+        else:
+            _distribute_by_levels(child, part, amounts)
 
 
 def _aggregate_up(node: TreeNodeOut, amounts: dict[int, Decimal]) -> Decimal:
@@ -80,18 +100,26 @@ def _aggregate_up(node: TreeNodeOut, amounts: dict[int, Decimal]) -> Decimal:
     return amounts[node.id]
 
 
+DistributionMode = str  # "leaves" | "recursive"
+
+
 def distribute(
     roots: list[TreeNodeOut],
     selected_ids: list[int],
     total_amount: Decimal,
+    mode: DistributionMode = "leaves",
 ) -> dict[int, Decimal]:
     """
-    Divide total among selected branches equally, then recursively
-    distribute each branch share to its active leaves.
+    Divide total among selected branches equally, then distribute each share:
+    - leaves: equally among all active leaves in subtree
+    - recursive: level-by-level among direct active children
     Parent nodes aggregate children sums.
     """
     if not selected_ids:
         return {}
+
+    if mode not in ("leaves", "recursive"):
+        raise ValueError(f"Unknown distribution mode: {mode}")
 
     selected_nodes: list[TreeNodeOut] = []
     for sid in selected_ids:
@@ -104,9 +132,10 @@ def distribute(
 
     amounts: dict[int, Decimal] = {}
     branch_shares = _split_amount(total_amount, len(selected_nodes))
+    distribute_fn = _distribute_to_leaves if mode == "leaves" else _distribute_by_levels
 
     for node, share in zip(selected_nodes, branch_shares):
-        _distribute_to_leaves(node, share, amounts)
+        distribute_fn(node, share, amounts)
 
     for root in roots:
         _aggregate_up(root, amounts)

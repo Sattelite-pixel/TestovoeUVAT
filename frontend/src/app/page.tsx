@@ -31,6 +31,7 @@ export default function HomePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saveLabel, setSaveLabel] = useState("");
+  const [distributionMode, setDistributionMode] = useState<"leaves" | "recursive">("leaves");
 
   const refreshCalculations = useCallback(async (sid: string) => {
     const list = await listCalculations(sid);
@@ -115,7 +116,8 @@ export default function HomePage() {
       const result: DistributeResult = await distribute(
         selectedIds,
         total,
-        selectedDate
+        selectedDate,
+        distributionMode
       );
       setTree(result.tree);
       setRedisId(result.redis_id);
@@ -154,6 +156,7 @@ export default function HomePage() {
       setTree(calc.snapshot);
       setChecked(new Set(calc.selected_spp_ids));
       setAmount(String(calc.total_amount));
+      setDistributionMode(calc.distribution_mode || "leaves");
       setRedisId(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка загрузки расчёта");
@@ -209,6 +212,34 @@ export default function HomePage() {
 
           <div className="distribution-panel">
             <h2>Распределение суммы</h2>
+
+            <div className="mode-switcher">
+              <span className="mode-switcher-label">Метод распределения:</span>
+              <div className="mode-switcher-buttons">
+                <button
+                  type="button"
+                  className={`btn btn-mode ${distributionMode === "leaves" ? "active" : ""}`}
+                  onClick={() => setDistributionMode("leaves")}
+                  disabled={busy}
+                >
+                  По листьям
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-mode ${distributionMode === "recursive" ? "active" : ""}`}
+                  onClick={() => setDistributionMode("recursive")}
+                  disabled={busy}
+                >
+                  По уровням
+                </button>
+              </div>
+              <p className="mode-hint muted">
+                {distributionMode === "leaves"
+                  ? "Доля ветки делится поровну между всеми активными листьями поддерева."
+                  : "Доля ветки делится между прямыми потомками на каждом уровне рекурсивно до листьев."}
+              </p>
+            </div>
+
             <div className="distribution-form">
               <label className="field">
                 <span>Сумма (₽)</span>

@@ -32,6 +32,7 @@ export default function CalculationsList({
             <strong>{calc.label || `Расчёт ${calc.id.slice(0, 8)}`}</strong>
             <span className="muted">
               {formatDateTime(calc.created_at)} · {formatAmount(calc.total_amount)} ₽
+              {calc.distribution_mode === "recursive" ? " · по уровням" : " · по листьям"}
             </span>
           </div>
           <div className="calc-actions">
@@ -43,7 +44,7 @@ export default function CalculationsList({
               className="btn btn-sm btn-outline"
               onClick={() => onExport(calc.id)}
             >
-              Excel
+              Скачать Excel
             </button>
           </div>
         </li>

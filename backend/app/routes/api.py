@@ -42,7 +42,7 @@ async def api_tree(as_of_date: date = Query(...)):
 async def api_distribute(body: DistributeRequest):
     roots = await get_tree(body.as_of_date)
     try:
-        amounts = distribute(roots, body.selected_ids, body.total_amount)
+        amounts = distribute(roots, body.selected_ids, body.total_amount, body.distribution_mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -56,6 +56,7 @@ async def api_distribute(body: DistributeRequest):
             "as_of_date": body.as_of_date.isoformat(),
             "total_amount": str(body.total_amount),
             "selected_ids": body.selected_ids,
+            "distribution_mode": body.distribution_mode,
             "snapshot": snapshot,
         },
     )
@@ -65,6 +66,7 @@ async def api_distribute(body: DistributeRequest):
         as_of_date=body.as_of_date,
         total_amount=body.total_amount,
         selected_ids=body.selected_ids,
+        distribution_mode=body.distribution_mode,
         tree=tree_with_amounts,
     )
 
@@ -81,6 +83,7 @@ async def api_save(body: SaveRequest):
         total_amount=Decimal(cached["total_amount"]),
         selected_ids=cached["selected_ids"],
         snapshot=cached["snapshot"],
+        distribution_mode=cached.get("distribution_mode", "leaves"),
         label=body.label,
     )
 
@@ -130,6 +133,7 @@ async def api_get_calculation(calc_id: str):
             spp_as_of_date=date.fromisoformat(cached["as_of_date"]),
             total_amount=Decimal(cached["total_amount"]),
             selected_spp_ids=cached["selected_ids"],
+            distribution_mode=cached.get("distribution_mode", "leaves"),
             label=None,
             snapshot=[TreeNodeOut.model_validate(n) for n in cached["snapshot"]],
         )

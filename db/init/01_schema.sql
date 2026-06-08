@@ -55,6 +55,7 @@ CREATE TABLE calculation_snapshots (
     spp_as_of_date      DATE NOT NULL,
     total_amount        NUMERIC(18, 2) NOT NULL,
     selected_spp_ids    INTEGER[] NOT NULL,
+    distribution_mode   VARCHAR(32) NOT NULL DEFAULT 'leaves',
     snapshot            JSONB NOT NULL,
     label               VARCHAR(256)
 );

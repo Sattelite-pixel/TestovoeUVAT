@@ -15,6 +15,8 @@ export interface TreeNode {
   amount: number | null;
 }
 
+export type DistributionMode = "leaves" | "recursive";
+
 export interface CalculationSummary {
   id: string;
   session_id: string;
@@ -23,6 +25,7 @@ export interface CalculationSummary {
   spp_as_of_date: string;
   total_amount: number;
   selected_spp_ids: number[];
+  distribution_mode: DistributionMode;
   label: string | null;
 }
 
@@ -35,6 +38,7 @@ export interface DistributeResult {
   as_of_date: string;
   total_amount: number;
   selected_ids: number[];
+  distribution_mode: DistributionMode;
   tree: TreeNode[];
 }
 
@@ -70,7 +74,8 @@ export async function getTree(asOfDate: string): Promise<TreeNode[]> {
 export async function distribute(
   selectedIds: number[],
   totalAmount: number,
-  asOfDate: string
+  asOfDate: string,
+  distributionMode: DistributionMode = "leaves"
 ): Promise<DistributeResult> {
   return fetchJson<DistributeResult>("/api/distribute", {
     method: "POST",
@@ -78,6 +83,7 @@ export async function distribute(
       selected_ids: selectedIds,
       total_amount: totalAmount,
       as_of_date: asOfDate,
+      distribution_mode: distributionMode,
     }),
   });
 }

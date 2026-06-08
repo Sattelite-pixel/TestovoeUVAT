@@ -20,6 +20,7 @@ async def save_to_db(
     total_amount: Decimal,
     selected_ids: list[int],
     snapshot: list[dict[str, Any]],
+    distribution_mode: str = "leaves",
     label: str | None = None,
 ) -> str:
     pool = get_pool()
@@ -27,14 +28,16 @@ async def save_to_db(
     await pool.execute(
         """
         INSERT INTO calculation_snapshots
-            (id, session_id, status, spp_as_of_date, total_amount, selected_spp_ids, snapshot, label)
-        VALUES ($1, $2, 'saved', $3, $4, $5, $6::jsonb, $7)
+            (id, session_id, status, spp_as_of_date, total_amount,
+             selected_spp_ids, distribution_mode, snapshot, label)
+        VALUES ($1, $2, 'saved', $3, $4, $5, $6, $7::jsonb, $8)
         """,
         uuid.UUID(calc_id),
         session_id,
         as_of_date,
         total_amount,
         selected_ids,
+        distribution_mode,
         json.dumps(snapshot, ensure_ascii=False),
         label,
     )
@@ -47,7 +50,7 @@ async def list_calculations(session_id: str | None = None) -> list[CalculationSu
         rows = await pool.fetch(
             """
             SELECT id, session_id, created_at, status::text, spp_as_of_date,
-                   total_amount, selected_spp_ids, label
+                   total_amount, selected_spp_ids, distribution_mode, label
             FROM calculation_snapshots
             WHERE session_id = $1 AND status = 'saved'
             ORDER BY created_at DESC
@@ -58,7 +61,7 @@ async def list_calculations(session_id: str | None = None) -> list[CalculationSu
         rows = await pool.fetch(
             """
             SELECT id, session_id, created_at, status::text, spp_as_of_date,
-                   total_amount, selected_spp_ids, label
+                   total_amount, selected_spp_ids, distribution_mode, label
             FROM calculation_snapshots
             WHERE status = 'saved'
             ORDER BY created_at DESC
@@ -75,6 +78,7 @@ async def list_calculations(session_id: str | None = None) -> list[CalculationSu
             spp_as_of_date=row["spp_as_of_date"],
             total_amount=row["total_amount"],
             selected_spp_ids=list(row["selected_spp_ids"]),
+            distribution_mode=row["distribution_mode"] or "leaves",
             label=row["label"],
         )
         for row in rows
@@ -86,7 +90,7 @@ async def get_calculation(calc_id: str) -> CalculationDetail | None:
     row = await pool.fetchrow(
         """
         SELECT id, session_id, created_at, status::text, spp_as_of_date,
-               total_amount, selected_spp_ids, snapshot, label
+               total_amount, selected_spp_ids, distribution_mode, snapshot, label
         FROM calculation_snapshots
         WHERE id = $1
         """,
@@ -103,6 +107,7 @@ async def get_calculation(calc_id: str) -> CalculationDetail | None:
         spp_as_of_date=row["spp_as_of_date"],
         total_amount=row["total_amount"],
         selected_spp_ids=list(row["selected_spp_ids"]),
+        distribution_mode=row["distribution_mode"] or "leaves",
         label=row["label"],
         snapshot=_parse_snapshot(row["snapshot"]),
     )
