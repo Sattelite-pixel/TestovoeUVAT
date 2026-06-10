@@ -58,9 +58,9 @@ docker compose up --build
 ```
 
 Команда выполняет:
-- сборку образов `backend` (Python 3.12 + FastAPI) и `frontend` (Next.js 15);
-- запуск PostgreSQL 17 с автоматическим применением SQL-скриптов (`db/init/`);
-- запуск Redis 7;
+- сборку образов `backend` (Python 3.14 + FastAPI 0.128) и `frontend` (Next.js 16);
+- запуск PostgreSQL 18 с автоматическим применением SQL-скриптов (`db/init/`);
+- запуск Redis 8;
 - ожидание healthcheck-ов (PostgreSQL, Redis, Backend) перед стартом frontend.
 
 > **Фоновый режим:** добавьте флаг `-d` для запуска в detached-режиме:
@@ -207,7 +207,7 @@ docker compose run --rm backend pytest -v
 ┌──────────────────────────────────────────────────────────────┐
 │                        Браузер пользователя                   │
 │  ┌─────────────────────────────────────────────────────────┐ │
-│  │  Next.js 15 (React 19)                                  │ │
+│  │  Next.js 16 (React 19.2)                                │ │
 │  │  • Комбобокс дат  • Дерево с чекбоксами                 │ │
 │  │  • Распределение  • Список расчётов  • SSE-клиент      │ │
 │  └──────────────────────┬──────────────────────────────────┘ │
@@ -215,7 +215,7 @@ docker compose run --rm backend pytest -v
                           │ REST (JSON) + SSE
                           ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                   FastAPI Backend (Python 3.12)               │
+│                   FastAPI Backend (Python 3.14)               │
 │  ┌────────────┐  ┌──────────────┐  ┌─────────────────────┐ │
 │  │ routes/api │  │ routes/sse   │  │ services/           │ │
 │  │ tree       │  │ pub/sub по   │  │ tree, distribution, │ │
@@ -489,6 +489,7 @@ TestovoeUVAT/
 │       ├── database.py         # asyncpg pool
 │       ├── redis_client.py     # Redis operations
 │       ├── schemas.py          # Pydantic models
+│       ├── core/               # exceptions, dependencies
 │       ├── routes/
 │       │   ├── api.py          # REST endpoints
 │       │   └── sse.py          # SSE pub/sub
@@ -497,11 +498,16 @@ TestovoeUVAT/
 │           ├── distribution.py # Distribution algorithm
 │           ├── calculations.py # DB persistence
 │           └── excel_export.py # openpyxl generator
+│   └── tests/                  # pytest
+├── docs/
+│   └── AI_PROMPTS.md           # 14 промптов (полные тексты)
 └── frontend/
     ├── Dockerfile
     ├── package.json
-    ├── next.config.js
+    ├── next.config.ts
     └── src/
+        ├── hooks/
+        │   └── useSseCalculations.ts
         ├── app/
         │   ├── layout.tsx
         │   ├── page.tsx        # Main page (client component)
@@ -531,83 +537,78 @@ TestovoeUVAT/
 | **Git + GitHub** | Версионирование, публикация в публичный репозиторий |
 | **Браузер (DevTools)** | Тестирование UI, SSE-событий в Network tab |
 
-### Примеры рабочих промтов
+### Методология работы с промптами
 
-#### Промт 1 - проектирование БД
+Каждый промпт строится по схеме **Контекст → Ограничения → Best practices → Критерии приёмки**.  
+Цель — не получить «скучный CRUD-код», а осмысленную архитектуру с проверяемым результатом.
+
+**Полные тексты всех 14 промптов:** [docs/AI_PROMPTS.md](./docs/AI_PROMPTS.md)
+
+| # | Промпт | Best practices в промпте |
+|---|--------|--------------------------|
+| 1 | Архитектура и выбор стека | ADR-таблица, layered architecture, последние мажорные версии |
+| 2 | Верификация версий | Аудит зависимостей vs сайты вендоров, таблица breaking changes |
+| 3 | Проектирование БД | 3NF, SCD2, CHECK/indexes, без плоской parent_id таблицы |
+| 4 | Seed-данные | Осмысленные кейсы, комментарии в SQL, детерминированные ID |
+| 5 | Алгоритм распределения | Pure functions, Decimal, domain exceptions, 2 режима |
+| 6 | Unit-тесты pytest | Factory fixtures, без моков БД, 5 сценариев |
+| 7 | Backend API | routes/services split, Depends, lifespan, exception handler |
+| 8 | Redis → PG → SSE | Трёхэтапный поток, 404 на expired, sequence diagram |
+| 9 | Excel openpyxl | StreamingResponse, иерархическая нумерация, стили |
+| 10 | Дерево СПП (UX) | a11y role=tree, визуальная иерархия, бейджи Ур./Ветка/Лист |
+| 11 | Frontend hooks | useSseCalculations, useCallback, разделение UI и data |
+| 12 | Docker Compose | healthchecks, PG18 volume path, non-root user |
+| 13 | Код-ревью | Чеклист ТЗ, CODE_REVIEW.md с ✅/⚠️/❌ |
+| 14 | Рефакторинг после ревью | Инженерный контроль: AI vs ручная проверка |
+
+#### Пример промпта (№5 — ядро бизнес-логики)
 
 ```
-Спроектируй PostgreSQL 18-схему в 3NF для иерархического справочника СПП.
-Используй ПОСЛЕДНИЕ стабильные мажорные версии (не N-1).
+Реализуй на Python 3.14 два режима каскадного распределения суммы:
 
-Best practices:
-- SCD Type 2 (valid_from/valid_to), отдельные таблицы spp + spp_versions
-- CHECK-constraints, индексы на temporal-поля
-- JSONB snapshot с метаданными (session_id, status, spp_as_of_date)
-- Seed: 3+ уровня, 3 исторических среза, неактивные элементы
-- Комментарии к неочевидным constraint'ам
-- Именование в snake_case, ENUM для статусов
-```
-
-#### Промт 2 - алгоритм распределения
-
-```
-Реализуй на Python 3.14 два режима каскадного распределения:
-1. leaves — поровну между всеми листьями поддерева
-2. recursive — поровну между прямыми потомками на каждом уровне
+Режим leaves: доля ветки → поровну между ВСЕМИ активными листьями поддерева.
+Режим recursive: доля → между прямыми потомками на каждом уровне до листьев.
 
 Best practices:
 - Pure functions, Decimal + ROUND_HALF_UP
-- Unit-тесты pytest с фикстурами дерева
 - Domain exceptions вместо голых ValueError
-- Остаток округления не терять
-- Type hints, docstrings для публичных функций
+- Unit-тесты pytest с фикстурами дерева
+- Type hints, docstrings
+- Запрещено: giant-if, magic numbers, потеря копеек
+
+Критерии приёмки: 5 тестов PASS, сумма листьев = total_amount.
 ```
 
-#### Промт 3 - backend API
+#### Пример промпта (№7 — backend, не скучный CRUD)
 
 ```
-FastAPI 0.128 + asyncpg + redis 6.x:
-- Layered architecture: routes → services → repositories
-- FastAPI Depends для pool/redis
+FastAPI 0.128: routes/ = HTTP only, services/ = бизнес-логика.
+
+Best practices:
+- FastAPI Depends (core/dependencies.py)
 - Pydantic v2 Settings из env
-- Global exception handler для domain errors
-- SSE pub/sub, openpyxl export
-- Health endpoint для Docker
+- Global exception handler для SppError
+- lifespan init/close pool + redis
+- async/await, OpenAPI descriptions
+- SSE pub/sub + Redis TTL
 
-Проверь совместимость с Python 3.14 и Redis 8.
+Не генерируй монолитный main.py на 500 строк.
 ```
 
-#### Промт 4 - frontend
+#### Пример промпта (№10 — frontend UX)
 
 ```
-Next.js 16 + React 19.2 + TypeScript strict:
-- Custom hooks (useSseCalculations, useSppWorkspace)
-- Разделение UI и data-fetching
-- Доступность: role="tree", aria-expanded
+Next.js 16: дерево СПП — не плоский список!
+
+Best practices:
+- role="tree", aria-expanded, сворачивание поддеревьев
+- Бейджи «Ур.N», «Ветка»/«Лист», линии связи родитель→ребёнок
+- Custom hook useSseCalculations
 - Intl.NumberFormat для сумм
-- Переключатель метода распределения
-
-Сверься с документацией Next 16 (async params, Node 20.9+).
+- Переключатель leaves/recursive с hint-текстом
 ```
 
-#### Промт 5 — Docker, тесты, код-ревью
-
-```
-Docker Compose: Python 3.14, PostgreSQL 18, Redis 8, Next 16.
-Добавь pytest для distribution, CODE_REVIEW.md по чеклисту ТЗ.
-В README укажи таблицу версий с обоснованием выбора последних мажорных релизов.
-Промты должны явно требовать best practices, а не «скучный CRUD-код».
-```
-
-#### Промт 6 — предварительный код-ревью
-
-```
-Совместно проведи код-ревью репозитория на соответствие ТЗ:
-- Чеклист по БД, backend, frontend, Docker, README
-- Проверь версии стека (последние мажорные, не устаревшие)
-- Найди gaps и предложи исправления
-- Оформи результат в CODE_REVIEW.md
-```
+### Как проверял и интегрировал сгенерированный код
 
 ### Процесс проверки и интеграции
 
