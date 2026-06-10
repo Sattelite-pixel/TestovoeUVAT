@@ -88,6 +88,9 @@ docker compose down
 docker compose down -v
 ```
 
+> **PostgreSQL 18:** образ требует mount volume в `/var/lib/postgresql` (не `/data`).  
+> При апгрейде с PG 17 выполните `docker compose down -v` перед повторным запуском.
+
 ### 5. Просмотр логов
 
 ```bash
@@ -169,20 +172,32 @@ curl http://localhost:8000/api/dates
 
 ## Стек технологий
 
-| Компонент | Версия | Назначение |
-|-----------|--------|------------|
-| Python | 3.12 | Backend |
-| FastAPI | 0.115 | REST API + SSE |
-| asyncpg | 0.30 | Асинхронный драйвер PostgreSQL |
-| redis (py) | 5.2 | Асинхронный клиент Redis |
-| openpyxl | 3.1 | Генерация Excel |
-| sse-starlette | 2.2 | Server-Sent Events |
-| Next.js | 15 | Frontend (App Router) |
-| React | 19 | UI-компоненты |
-| TypeScript | 5.7 | Типизация frontend |
-| PostgreSQL | 17 | Основная БД |
-| Redis | 7 | Кэш промежуточных расчётов |
-| Docker Compose | v2 | Оркестрация контейнеров |
+> **Важно:** по ТЗ используются **последние стабильные мажорные версии** (не N-1, которые LLM часто подставляют по умолчанию).  
+> Верификация версий: июнь 2026 — [python.org](https://www.python.org/downloads/), [nextjs.org](https://nextjs.org/blog/next-16), [postgresql.org](https://www.postgresql.org/), [redis.io](https://redis.io/docs/latest/).
+
+| Компонент | Версия | Было в v1 (ошибка) | Назначение |
+|-----------|--------|-------------------|------------|
+| **Python** | **3.14** | 3.12 | Backend |
+| **FastAPI** | **0.128** | 0.115 | REST API + SSE |
+| **Next.js** | **16** | 15 | Frontend (App Router, Turbopack) |
+| **React** | **19.2** | 19.0 | UI-компоненты |
+| **PostgreSQL** | **18** | 17 | Основная БД |
+| **Redis** | **8** | 7 | Кэш расчётов |
+| **Node.js** | **22 LTS** | 22 | Сборка frontend (min 20.9+ для Next 16) |
+| asyncpg | 0.30 | — | Async PostgreSQL |
+| redis (py) | 6.2 | 5.2 | Async Redis client |
+| pydantic | 2.12 | 2.10 | Валидация |
+| openpyxl | 3.1 | — | Excel |
+| pytest | 8.4 | — | Unit-тесты алгоритма |
+| Docker Compose | v2 | — | Оркестрация |
+
+Предварительный код-ревью: см. **[CODE_REVIEW.md](./CODE_REVIEW.md)**.
+
+### Запуск тестов
+
+```bash
+docker compose run --rm backend pytest -v
+```
 
 ---
 
@@ -521,80 +536,78 @@ TestovoeUVAT/
 #### Промт 1 - проектирование БД
 
 ```
-Спроектируй PostgreSQL-схему в 3NF для иерархического справочника СПП:
-- Минимум 3 уровня вложенности
-- SCD Type 2 через valid_from/valid_to для истории изменений
-- Статус «Действующий»/«Недействующий»
-- Отдельный справочник отделов + таблица связей M:N
-- Таблица calculation_snapshots с JSONB-снимком, session_id,
-  датой создания, статусом, ссылкой на версию СПП
-- SQL seed: 3 исторических среза, неактивные элементы, кейсы для алгоритма
-```
+Спроектируй PostgreSQL 18-схему в 3NF для иерархического справочника СПП.
+Используй ПОСЛЕДНИЕ стабильные мажорные версии (не N-1).
 
-**Результат:** файлы `01_schema.sql`, `02_seed.sql`.  
-**Моя доработка:** проверил 3NF (разделил `spp` и `spp_versions`), добавил CHECK-constraint на `valid_to > valid_from`, индексы на temporal-поля.
+Best practices:
+- SCD Type 2 (valid_from/valid_to), отдельные таблицы spp + spp_versions
+- CHECK-constraints, индексы на temporal-поля
+- JSONB snapshot с метаданными (session_id, status, spp_as_of_date)
+- Seed: 3+ уровня, 3 исторических среза, неактивные элементы
+- Комментарии к неочевидным constraint'ам
+- Именование в snake_case, ENUM для статусов
+```
 
 #### Промт 2 - алгоритм распределения
 
 ```
-Реализуй алгоритм каскадного распределения суммы на Python:
-1. Массив selected_ids + total_amount
-2. Делить поровну между выбранными ветками
-3. Каждая ветка - рекурсивно между активными листьями
-4. Родители агрегируют суммы потомков
-5. Округление до 2 знаков, остаток распределять по первым элементам
-6. Неактивные узлы исключать
-```
+Реализуй на Python 3.14 два режима каскадного распределения:
+1. leaves — поровну между всеми листьями поддерева
+2. recursive — поровну между прямыми потомками на каждом уровне
 
-**Результат:** `services/distribution.py`.  
-**Моя доработка:** ручная проверка кейсов (100 000 ÷ 3 ветки = 33 333.34 + 33 333.33 + 33 333.33), убедился что сумма листьев = total_amount.
+Best practices:
+- Pure functions, Decimal + ROUND_HALF_UP
+- Unit-тесты pytest с фикстурами дерева
+- Domain exceptions вместо голых ValueError
+- Остаток округления не терять
+- Type hints, docstrings для публичных функций
+```
 
 #### Промт 3 - backend API
 
 ```
-Создай FastAPI-бэкенд:
-- GET /api/dates, GET /api/tree?as_of_date=
-- POST /api/distribute → сохранить в Redis (UUID + TTL 3600)
-- POST /api/save → перенести из Redis в PostgreSQL JSONB
-- GET /api/calculations, GET /api/calculations/{id}
-- GET /api/calculations/{id}/export → Excel через openpyxl
-- SSE /api/events?session_id= для real-time уведомлений
-- asyncpg + redis.asyncio, CORS для localhost:3000
-```
+FastAPI 0.128 + asyncpg + redis 6.x:
+- Layered architecture: routes → services → repositories
+- FastAPI Depends для pool/redis
+- Pydantic v2 Settings из env
+- Global exception handler для domain errors
+- SSE pub/sub, openpyxl export
+- Health endpoint для Docker
 
-**Результат:** полный backend с routes и services.  
-**Моя доработка:** добавил healthcheck-эндпоинт для Docker, обработку 404 при expired Redis-ключе, JSON-сериализацию SSE-событий.
+Проверь совместимость с Python 3.14 и Redis 8.
+```
 
 #### Промт 4 - frontend
 
 ```
-Next.js 15 App Router + React 19 + TypeScript:
-- Комбобокс дат → перестройка дерева
-- Рекурсивное дерево с чекбоксами (3+ уровня), статус, отделы, суммы
-- Блок распределения: поле суммы + кнопка «Выполнить»
-- Сохранение в БД, список расчётов справа
-- EventSource SSE для синхронизации между вкладками
-- session_id в localStorage
-- Кнопки «Загрузить» и «Excel»
+Next.js 16 + React 19.2 + TypeScript strict:
+- Custom hooks (useSseCalculations, useSppWorkspace)
+- Разделение UI и data-fetching
+- Доступность: role="tree", aria-expanded
+- Intl.NumberFormat для сумм
+- Переключатель метода распределения
+
+Сверься с документацией Next 16 (async params, Node 20.9+).
 ```
 
-**Результат:** frontend с компонентами `SppTree`, `CalculationsList`, API-клиент.  
-**Моя доработка:** логика `collectSelectedIds` (если выбран родитель - дети не считаются отдельно), форматирование сумм через `Intl.NumberFormat('ru-RU')`.
-
-#### Промт 5 - Docker и README
+#### Промт 5 — Docker, тесты, код-ревью
 
 ```
-Упакуй проект в Docker Compose (одна команда запуска):
-- postgres:17-alpine с init scripts
-- redis:7-alpine
-- backend (Python 3.12) с healthcheck
-- frontend (Next.js 15 standalone) с NEXT_PUBLIC_API_URL
-- healthchecks, depends_on с condition: service_healthy
-- README: инструкция запуска, Redis→БД→Real-time, AI-workflow
+Docker Compose: Python 3.14, PostgreSQL 18, Redis 8, Next 16.
+Добавь pytest для distribution, CODE_REVIEW.md по чеклисту ТЗ.
+В README укажи таблицу версий с обоснованием выбора последних мажорных релизов.
+Промты должны явно требовать best practices, а не «скучный CRUD-код».
 ```
 
-**Результат:** `docker-compose.yml`, Dockerfiles, README.  
-**Моя доработка:** добавил `name: testovoe-spp` (fix для кириллического пути), volume для PostgreSQL, инструкции по остановке/очистке.
+#### Промт 6 — предварительный код-ревью
+
+```
+Совместно проведи код-ревью репозитория на соответствие ТЗ:
+- Чеклист по БД, backend, frontend, Docker, README
+- Проверь версии стека (последние мажорные, не устаревшие)
+- Найди gaps и предложи исправления
+- Оформи результат в CODE_REVIEW.md
+```
 
 ### Процесс проверки и интеграции
 
@@ -609,17 +622,22 @@ Next.js 15 App Router + React 19 + TypeScript:
 | 7 | **Frontend** | Смена дат, чекбоксы, disabled для inactive | Ручное тестирование всех 3 дат среза |
 | 8 | **Docker** | `docker compose up --build`, healthchecks | Запуск Docker Desktop, проверка `docker compose ps` |
 | 9 | **Git** | Push в публичный репозиторий | `git init`, branch `main`, push to GitHub |
+| 10 | **Версии стека** | Сверка с официальными сайтами | Python 3.14, PG 18, Redis 8, Next 16 |
+| 11 | **Код-ревью** | Чеклист ТЗ | `CODE_REVIEW.md` |
+| 12 | **Unit-тесты** | `pytest tests/` | 5 тестов distribution |
 
 ### Демонстрация инженерного контроля
 
-1. **Не принял «как есть»** - AI предложил WebSocket, я выбрал SSE (проще, достаточно для однонаправленных уведомлений по ТЗ).
+1. **Принял обратную связь по версиям** — обновил стек с N-1 на последние мажорные релизы, задокументировал в README и CODE_REVIEW.md.
 
-2. **Проверил бизнес-логику** - алгоритм распределения протестирован на конкретных числах; остаток от округления не теряется.
+2. **Не принял «как есть»** — AI предложил WebSocket, выбрал SSE; AI предложил Python 3.12/Next 15 — сверил с документацией и обновил.
 
-3. **Адаптировал под Windows** - добавил `name:` в docker-compose.yml (fix ошибки «project name must not be empty» на кириллическом пути).
+3. **Проверил бизнес-логику** — алгоритм покрыт unit-тестами (`pytest`, 5 тестов); остаток округления не теряется.
 
-4. **Разделил ответственность** - services/ (бизнес-логика) отделены от routes/ (HTTP-слой), что упрощает тестирование и поддержку.
+4. **Best practices** — domain exceptions, FastAPI Depends, custom hooks, разделение слоёв.
 
-5. **Документировал решения** - каждый архитектурный выбор обоснован в README (SCD Type 2, Redis как черновик, JSONB snapshot).
+5. **Адаптировал под Windows** — `name:` в docker-compose, PG 18 volume mount в `/var/lib/postgresql`.
 
-6. **Проверил end-to-end** - полный цикл: выбор даты → распределение → сохранение → SSE-синхронизация → загрузка → Excel-экспорт.
+6. **Документировал решения** — README, CODE_REVIEW.md, таблица версий с обоснованием.
+
+7. **Проверил end-to-end** — полный цикл: дата → распределение (2 режима) → save → SSE → load → Excel.

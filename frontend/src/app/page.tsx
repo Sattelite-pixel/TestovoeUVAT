@@ -9,12 +9,12 @@ import {
   getCalculation,
   getDates,
   getExportUrl,
-  getSseUrl,
   getTree,
   listCalculations,
   saveCalculation,
 } from "@/lib/api";
 import { collectSelectedIds, getSessionId } from "@/lib/utils";
+import { useSseCalculations } from "@/hooks/useSseCalculations";
 import SppTree from "@/components/SppTree";
 import CalculationsList from "@/components/CalculationsList";
 
@@ -66,18 +66,11 @@ export default function HomePage() {
     init();
   }, [loadTree, refreshCalculations]);
 
-  useEffect(() => {
-    if (!sessionId) return;
-
-    const source = new EventSource(getSseUrl(sessionId));
-    source.addEventListener("calculation_saved", () => {
-      refreshCalculations(sessionId);
-    });
-    source.onerror = () => {
-      /* reconnect handled by browser */
-    };
-    return () => source.close();
+  const handleSseRefresh = useCallback(() => {
+    if (sessionId) refreshCalculations(sessionId);
   }, [sessionId, refreshCalculations]);
+
+  useSseCalculations(sessionId, handleSseRefresh);
 
   const handleDateChange = async (date: string) => {
     setSelectedDate(date);
